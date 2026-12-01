@@ -9,7 +9,7 @@ function programarAutoguardado() {
 
 async function ejecutarAutoguardado() {
   if (!datosOriginales.length) return;
-  
+
   const estado = {
     datosOriginales,
     carpetas: Array.from(carpetas.entries()),
@@ -20,7 +20,7 @@ async function ejecutarAutoguardado() {
     columnaNombre,
     timestamp: Date.now()
   };
-  
+
   try {
     await guardarSesionAuto(estado);
     actualizarIndicadorGuardado('✅ Guardado auto: ' + new Date().toLocaleTimeString());
@@ -47,11 +47,11 @@ async function ofrecerReanudarSesion() {
   try {
     const sesion = await cargarSesionAuto();
     if (!sesion || !sesion.estado) return;
-    
+
     const fecha = new Date(sesion.timestamp).toLocaleString();
     const total = sesion.estado.datosOriginales.length;
     const numCarpetas = sesion.estado.carpetas.length;
-    
+
     const confirmar = confirm(
       `📂 Sesión anterior encontrada:\n\n` +
       `📅 Fecha: ${fecha}\n` +
@@ -59,7 +59,7 @@ async function ofrecerReanudarSesion() {
       `📁 Carpetas: ${numCarpetas}\n\n` +
       `¿Deseas reanudar donde lo dejaste?`
     );
-    
+
     if (confirmar) {
       reanudarSesion(sesion.estado);
       return true;
@@ -79,13 +79,11 @@ function reanudarSesion(estado) {
   carpetaActivaFiltro = estado.carpetaActivaFiltro || null;
   contadorCarpetas = estado.contadorCarpetas || 0;
   columnaNombre = estado.columnaNombre || '';
-  
-  // Reconstruir columnas
+
   const setC = new Set();
   datosOriginales.forEach(r => Object.keys(r).forEach(c => setC.add(c)));
   columnas = ['_hoja_origen', ...Array.from(setC).filter(c => c !== '_hoja_origen')];
-  
-  // Reconstruir selector de columnas
+
   const sel = document.getElementById('columnaNombre');
   sel.innerHTML = '<option value="">Columna Nombre</option>';
   columnas.forEach(c => {
@@ -95,7 +93,7 @@ function reanudarSesion(estado) {
     sel.appendChild(o);
   });
   if (columnaNombre) sel.value = columnaNombre;
-  
+
   document.getElementById('carpetasPanel').style.display = 'block';
   habilitarBotones();
   filtrarDatos();
@@ -104,13 +102,13 @@ function reanudarSesion(estado) {
   renderizarFiltrosActivos();
   actualizarEstadisticas();
   detectarDuplicados();
-  
+
   mostrarToast('✅ Sesión reanudada', 3000);
 }
 
 async function reiniciarSesion() {
   if (!confirm('¿Reiniciar sesión? Se borrarán TODOS los datos cargados, carpetas y asignaciones. Esta acción no se puede deshacer.')) return;
-  
+
   await borrarSesionAuto();
   datosOriginales = [];
   datosFiltrados = [];
@@ -125,17 +123,17 @@ async function reiniciarSesion() {
   contadorCarpetas = 0;
   duplicados.clear();
   cadenasDetectadas = {};
-  
+
   document.getElementById('searchInput').value = '';
   document.getElementById('columnaNombre').innerHTML = '<option value="">Columna Nombre</option>';
   document.getElementById('carpetasPanel').style.display = 'none';
-  
+
   renderizarTabla();
   renderizarCarpetas();
   renderizarFiltrosActivos();
   actualizarEstadisticas();
   document.getElementById('totalDuplicados').textContent = '0';
-  
+
   mostrarToast('🔄 Sesión reiniciada', 2500);
 }
 
@@ -144,7 +142,7 @@ function exportarSesionJSON() {
     alertSeguro('No hay datos cargados para exportar');
     return;
   }
-  
+
   const estado = {
     version: '3.0',
     fecha: new Date().toISOString(),
@@ -156,7 +154,7 @@ function exportarSesionJSON() {
     contadorCarpetas,
     columnaNombre
   };
-  
+
   const blob = new Blob([JSON.stringify(estado, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -164,14 +162,14 @@ function exportarSesionJSON() {
   a.download = `sesion_filtrador_${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(url);
-  
+
   mostrarToast('💾 Sesión exportada', 2500);
 }
 
 function importarSesionJSON(event) {
   const file = event.target.files[0];
   if (!file) return;
-  
+
   const reader = new FileReader();
   reader.onload = (e) => {
     try {
@@ -181,7 +179,7 @@ function importarSesionJSON(event) {
         return;
       }
       if (!confirm(`¿Cargar sesión del ${new Date(estado.fecha).toLocaleString()}?\n\nSe perderá el trabajo actual.`)) return;
-      
+
       reanudarSesion(estado);
       ejecutarAutoguardado();
     } catch (err) {
@@ -192,13 +190,12 @@ function importarSesionJSON(event) {
   event.target.value = '';
 }
 
-// Aviso antes de cerrar
-window.addEventListener('beforeunload', (e) => {
+// ===== FIX BUG DE CIERRE: guardar sin bloquear el cierre =====
+window.addEventListener('beforeunload', function() {
   if (datosOriginales.length > 0) {
-    ejecutarAutoguardado();
-    e.preventDefault();
-    e.returnValue = '';
+    try { ejecutarAutoguardado(); } catch (_) { /* no bloquear cierre por error de guardado */ }
   }
+  // NO preventDefault, NO returnValue → la ventana cierra normalmente
 });
 
 window.programarAutoguardado = programarAutoguardado;

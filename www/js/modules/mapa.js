@@ -2,24 +2,25 @@ let mapaInstancia = null;
 
 function mostrarMapa() {
   if (!datosFiltrados.length) { alertSeguro('No hay datos filtrados para mostrar en el mapa'); return; }
-  
+
   const colLat = columnas.find(c => c.toLowerCase() === 'lat' || c.toLowerCase() === 'latitud');
   const colLng = columnas.find(c => c.toLowerCase() === 'lng' || c.toLowerCase() === 'lon' || c.toLowerCase() === 'longitud');
-  
-  if (!colLat || !colLng) { 
-    alertSeguro('No se encontraron las columnas de Latitud (Lat) y Longitud (Lng) en tu Excel.'); 
-    return; 
+
+  if (!colLat || !colLng) {
+    alertSeguro('No se encontraron las columnas de Latitud (Lat) y Longitud (Lng) en tu Excel.');
+    return;
   }
 
   document.getElementById('modalMapa').style.display = 'block';
 
   if (mapaInstancia) { mapaInstancia.remove(); mapaInstancia = null; }
 
-  // Mapa base limpio (estilo CartoDB Positron)
+  // Mapa base limpio (OpenStreetMap estándar)
   mapaInstancia = L.map('mapaContainer').setView([21.1619, -86.8515], 8);
 
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: 'attribution: '&copy; OpenStreetMap &copy; CARTO'copy; OpenStreetMap'
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
   }).addTo(mapaInstancia);
 
   const bounds = L.latLngBounds();
@@ -30,15 +31,15 @@ function mostrarMapa() {
   datosFiltrados.forEach(row => {
     const lat = parseFloat(String(row[colLat]).replace(',', '.'));
     const lng = parseFloat(String(row[colLng]).replace(',', '.'));
-    
+
     if (!isNaN(lat) && !isNaN(lng)) {
       const nombre = row[columnaNombre] || 'Sin nombre';
       const oi = datosOriginales.indexOf(row);
       const cid = asignaciones.get(oi);
       const carpeta = cid ? carpetas.get(cid) : null;
-      
-      const colorPin = carpeta ? carpeta.color : '#dc3545'; 
-      
+
+      const colorPin = carpeta ? carpeta.color : '#dc3545';
+
       // Pin con forma de gota (rotado) y número adentro
       const icono = L.divIcon({
         className: 'custom-pin',
@@ -48,7 +49,7 @@ function mostrarMapa() {
       });
 
       const marker = L.marker([lat, lng], {icon: icono}).addTo(mapaInstancia);
-      
+
       // Etiqueta con el nombre del hotel
       marker.bindTooltip(`${contador}. ${escapeHtml(nombre)}`, {
         permanent: true,
@@ -56,10 +57,10 @@ function mostrarMapa() {
         className: 'map-tooltip',
         offset: [8, -10]
       });
-      
+
       const etiquetaCarpeta = carpeta ? `<br><span style="background:${carpeta.color}22;color:#333;padding:2px 6px;border-radius:4px;font-size:11px;">📁 ${escapeHtml(carpeta.nombre)}</span>` : '';
       marker.bindPopup(`<strong>${contador}. ${escapeHtml(nombre)}</strong>${etiquetaCarpeta}<br><a href="https://www.google.com/maps/search/?api=1&query=${lat},${lng}" target="_blank">Abrir en Google Maps</a>`);
-      
+
       marker.on('click', () => {
         document.querySelectorAll('.item-mapa').forEach(el => el.style.background = 'transparent');
         const el = document.getElementById(`item-mapa-${contador}`);
@@ -99,7 +100,7 @@ function cerrarMapa() {
 
 function imprimirMapa() {
   if (!mapaInstancia) return;
-  
+
   document.querySelectorAll('.leaflet-control-zoom, .leaflet-control-attribution').forEach(c => c.style.display = 'none');
   document.querySelectorAll('#modalMapa button, #modalMapa h3').forEach(b => b.style.display = 'none');
 
@@ -114,8 +115,7 @@ function imprimirMapa() {
       #mapaContainer { height: 70vh !important; border: 2px solid #333 !important; page-break-inside: avoid; }
       #listaMapa { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; font-size: 10px; margin-top: 10px; }
       .item-mapa { page-break-inside: avoid; border: none !important; padding: 2px !important; }
-      
-      /* Forzar que el texto de los tooltips sea legible en la impresión */
+
       .map-tooltip {
         background: white !important;
         border: 1px solid #999 !important;
