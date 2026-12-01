@@ -4,61 +4,107 @@ let filtrosActivos = [], cadenasDetectadas = {}, vistasGuardadas = {}, columnaOr
 
 const CADENAS_HOTELERAS = ['riu','marriott','hilton','hyatt','radisson','westin','sheraton','fiesta americana','hampton inn','holiday inn','intercontinental','xcaret','royal caribbean','sandos','barceló','iberostar','melia','secrets','dreams','sunwing','air canada','transat','bahia principe'];
 
-// ===== CARGA DE EXCEL =====
+// ===== HELPER: limpiar mojibake (UTF-8 mal decodificado) =====
+function fixMojibake(str) {
+  if (typeof str !== 'string') return str;
+  const reemplazos = {
+    'Ã¡':'á','Ã©':'é','Ã':'í','Ã³':'ó','Ãº':'ú','Ã±':'ñ','Ã':'Á','Ã‰':'É','Ã':'Í','Ã“':'Ó','Ãš':'Ú','Ã‘':'Ñ',
+    'Ã¼':'ü','Ãœ':'Ü','Ã§':'ç','Ã‡':'Ç',
+    'â€™':"'",'â€~':"'",'â€œ':'"','â€':'"','â€“':'–','â€”':'—','â€¦':'...',
+    'Â ':' ','Â':'','Âº':'º','Âª':'ª','Â¿':'¿','Â¡':'¡'
+  };
+  let result = str.replace(/Ã¡|Ã©|Ã³|Ãº|Ã±|Ã¼|Ã§|Ãœ|Ã‡|Ã‰|Ã“|Ãš|Ã‘|Ã|â€™|â€~|â€œ|â€“|â€”|â€¦|Â |Âº|Âª|Â¿|Â¡|Â/g, m => reemplazos[m] || m);
+  // Fallback: intentar decodificar como UTF-8 (cubre casos que el mapa no cubra)
+  try {
+    const bytes = new Uint8Array(result.length);
+    for (let i = 0; i < result.length; i++) bytes[i] = result.charCodeAt(i);
+    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    if (decoded !== result && !/[\uFFFD]/.test(decoded)) result = decoded;
+  } catch (e) { /* no era UTF-8 válido, dejarlo como está */ }
+  return result;
+}
+
+// ===== CARGA DE EXCEL (round-trip: cada hoja = carpeta) =====
 document.getElementById('fileInput').addEventListener('change', function(e) {
   const file = e.target.files[0]; if(!file) return;
   const reader = new FileReader();
   reader.onload = function(ev) {
     try {
       const wb = XLSX.read(new Uint8Array(ev.target.result), {type:'array'});
-      const filas = [], info = [];
-      
-      wb.SheetNames.forEach(nh => {
-        const sh = wb.Sheets[nh]; if(!sh) return;
-        const json = XLSX.utils.sheet_to_json(sh, {defval:''}); if(!json.length) return;
-        json.forEach(r => { 
-          r['_hoja_origen'] = nh; 
-          filas.push(r); 
-        });
-        info.push({nombre:nh, filas:json.length});
-      });
-      
-      if(!filas.length) { alertSeguro('El Excel no tiene datos en ninguna hoja'); return; }
-      
-      const setC = new Set(); 
-      filas.forEach(r => Object.keys(r).forEach(c => setC.add(c)));
-      columnas = ['_hoja_origen', ...Array.from(setC).filter(c=>c!=='_hoja_origen')];
-      
-      datosOriginales = filas;
-      carpetas.clear(); asignaciones.clear(); filtrosColumna.clear(); filtrosActivos=[]; carpetaActivaFiltro=null; contadorCarpetas=0; seleccionados.clear(); terminoBusqueda=''; cadenasDetectadas={}; columnaOrden='';
+      if (!wb.SheetNames.length) { alertSeguro('El archivo no tiene hojas'); return; }
+
+      guardarParaDeshacer('cargar Excel');
+
+      // Reset de estado
+      carpetas.clear();
+      asignaciones.clear();
+      filtrosColumna.clear();
+      filtrosActivos = [];
+      carpetaActivaFiltro = null;
+      contadorCarpetas = 0;
+      seleccionados.clear();
+      terminoBusqueda = '';
+      cadenasDetectadas = {};
+      columnaOrden = '';
       document.getElementById('searchInput').value = '';
-      
-      const sel = document.getElementById('columnaNombre'); 
-      sel.innerHTML='<option value="">Columna Nombre</option>';
-      let det = '';
-      columnas.forEach(c => { 
-        if(c==='_hoja_origen') return; 
-        const o=document.createElement('option'); o.value=c; o.textContent=c; sel.appendChild(o); 
-        const cl=c.toLowerCase(); 
-        if(cl.includes('nombre')||cl.includes('name')||cl.includes('hotel')) det=c; 
+      document.getElementById('columnaNombre').innerHTML = '<option value="">Columna Nombre</option>';
+
+      const filas = [];
+      const info = [];
+
+      wb.SheetNames.forEach(nh => {
+        const sh = wb.Sheets[nh];
+        const raw = sh ? XLSX.utils.sheet_to_json(sh, {defval:''}) : [];
+        const json = raw.filter(r => !r['__carpeta_vacia__']);
+
+        const id = 'carpeta_' + (++contadorCarpetas);
+        carpetas.set(id, {
+          nombre: nh,
+          color: COLORES_CARPETAS[(contadorCarpetas - 1) % COLORES_CARPETAS.length]
+        });
+
+        json.forEach(r => {
+          r['_hoja_origen'] = nh;
+          const idx = filas.length;
+          filas.push(r);
+          asignaciones.set(idx, id);
+        });
+
+        info.push({ nombre: nh, filas: json.length });
       });
-      
-      if(det) { sel.value=det; columnaNombre=det; }
-      
-      habilitarBotones(); 
-      filtrarDatos(); 
-      renderizarTabla(); 
-      actualizarEstadisticas(); 
-      detectarDuplicados(); 
-      renderizarCarpetas(); 
+
+      const setC = new Set();
+      filas.forEach(r => Object.keys(r).forEach(c => setC.add(c)));
+      columnas = ['_hoja_origen', ...Array.from(setC).filter(c => c !== '_hoja_origen')];
+      datosOriginales = filas;
+
+      const sel = document.getElementById('columnaNombre');
+      let det = '';
+      columnas.forEach(c => {
+        if (c === '_hoja_origen') return;
+        const o = document.createElement('option');
+        o.value = c; o.textContent = c;
+        sel.appendChild(o);
+        const cl = c.toLowerCase();
+        if (cl.includes('nombre') || cl.includes('name') || cl.includes('hotel')) det = c;
+      });
+      if (det) { sel.value = det; columnaNombre = det; }
+
+      habilitarBotones();
+      filtrarDatos();
+      renderizarTabla();
+      actualizarEstadisticas();
+      detectarDuplicados();
+      renderizarCarpetas();
       renderizarFiltrosActivos();
-      document.getElementById('carpetasPanel').style.display='block';
-      
-      const res = info.map(h=>`• ${h.nombre}: ${h.filas}`).join('\n');
-      mostrarToast(`📚 ${info.length} hojas unidas · ${filas.length} registros`, 4000);
-      
-    } catch(err) { 
-      alertSeguro('Error al leer el Excel: ' + err.message); 
+      document.getElementById('carpetasPanel').style.display = 'block';
+
+      const res = info.map(h => `• ${h.nombre}: ${h.filas}`).join('\n');
+      mostrarToast(`📚 ${info.length} hojas · ${carpetas.size} carpetas · ${filas.length} registros`, 4000);
+      ejecutarAutoguardado();
+      actualizarProgresoDepuracion();
+    } catch(err) {
+      alertSeguro('Error: ' + err.message);
     }
   };
   reader.readAsArrayBuffer(file);
@@ -69,6 +115,7 @@ document.getElementById('searchInput').addEventListener('input', function() { te
 
 // ===== FILTRADO PRINCIPAL =====
 function filtrarDatos() {
+  try { paginaActual = 1; } catch(e) {}
   datosFiltrados = [...datosOriginales];
   if(carpetaActivaFiltro) {
     if(carpetaActivaFiltro==='__SIN_ASIGNAR__') datosFiltrados = datosFiltrados.filter((_,i)=>!asignaciones.has(i));
@@ -115,6 +162,65 @@ function limpiarTodo() {
   filtrarDatos(); renderizarTabla(); actualizarEstadisticas(); renderizarFiltrosActivos(); renderizarCarpetas();
 }
 
+// ===== ESTADÍSTICAS =====
+function mostrarEstadisticas() {
+  if (!datosOriginales.length) { alertSeguro('Carga datos primero'); return; }
+  // Eliminar modal previo si existe
+  const prev = document.getElementById('modalEstadisticas');
+  if (prev) prev.remove();
+
+  const total = datosOriginales.length;
+  const asignados = asignaciones.size;
+  const porcentaje = Math.round((asignados/total)*100);
+  const verificados = datosOriginales.filter(r => r._verificado === true || r._verificado === 'SÍ' || r._verificado === 'SI').length;
+  const pctVerif = Math.round((verificados/total)*100);
+
+  let html = `<p><strong>Total de registros:</strong> ${total}</p>`;
+  html += `<p><strong>Verificados:</strong> ${verificados}/${total} (${pctVerif}%)</p>`;
+  html += `<p><strong>Progreso de clasificación:</strong> ${porcentaje}% (${asignados}/${total})</p>`;
+
+  html += `<h4 style="color:#6f42c1;margin-top:20px;">📁 Desglose por Carpeta</h4><div class="stat-lista">`;
+  const sin = total - asignados;
+  const pctSin = Math.round((sin/total)*100);
+  html += `<div class="stat-item" style="border-left-color:#6c757d;">
+    <div style="flex:1;"><div class="nombre">📭 Sin Asignar</div>
+    <div class="stat-barra-bg"><div class="stat-barra-fill" style="width:${pctSin}%;background:#6c757d;"></div></div></div>
+    <div class="valor" style="margin-left:15px;">${sin} (${pctSin}%)</div></div>`;
+
+  carpetas.forEach((c, id) => {
+    const n = contarRegistrosEnCarpeta(id);
+    const pct = Math.round((n/total)*100);
+    html += `<div class="stat-item" style="border-left-color:${c.color};">
+      <div style="flex:1;"><div class="nombre">📁 ${escapeHtml(c.nombre)}</div>
+      <div class="stat-barra-bg"><div class="stat-barra-fill" style="width:${pct}%;background:${c.color};"></div></div></div>
+      <div class="valor" style="margin-left:15px;">${n} (${pct}%)</div></div>`;
+  });
+  html += `</div>`;
+
+  if (Object.keys(cadenasDetectadas).length > 0) {
+    html += `<h4 style="color:#28a745;margin-top:20px;">🔗 Top Cadenas Detectadas</h4><div class="stat-lista">`;
+    Object.entries(cadenasDetectadas).sort((a,b) => b[1].length - a[1].length).slice(0, 10).forEach(([cad, arr]) => {
+      html += `<div class="stat-item" style="border-left-color:#28a745;"><div class="nombre">${escapeHtml(cad)}</div><div class="valor">${arr.length}</div></div>`;
+    });
+    html += `</div>`;
+  }
+
+  const modal = document.createElement('div');
+  modal.className = 'modal';
+  modal.id = 'modalEstadisticas';
+  modal.style.display = 'block';
+  modal.innerHTML = `<div class="modal-content">
+    <span class="close" onclick="cerrarEstadisticas()">&times;</span>
+    <h3>📊 Estadísticas del Proyecto</h3>
+    <div id="contenidoEstadisticas">${html}</div>
+  </div>`;
+  document.body.appendChild(modal);
+}
+function cerrarEstadisticas() {
+  const m = document.getElementById('modalEstadisticas');
+  if (m) m.remove();
+}
+
 // ===== VISTAS =====
 function guardarVista() {
   const n = prompt('Nombre de la vista:'); if(!n) return;
@@ -132,7 +238,7 @@ function cargarVista() {
   filtrarDatos(); renderizarTabla(); actualizarEstadisticas(); renderizarFiltrosActivos();
 }
 
-// ===== EDICIÓN MASIVA =====
+// ===== EDICIÓN MASIVA (con modal) =====
 function editarMasiva() {
   if(!seleccionados.size) { alertSeguro('Selecciona registros primero'); return; }
   const modal = document.createElement('div');
@@ -157,13 +263,14 @@ function aplicarEdicionMasiva() {
   const val = document.getElementById('editValInput').value;
   guardarParaDeshacer('edición masiva');
   seleccionados.forEach(i => { const item=datosFiltrados[i]; const oi=datosOriginales.indexOf(item); if(oi!==-1) datosOriginales[oi][col]=val; });
-  document.querySelector('.modal[style*="display: block"]').remove();
+  const modal = document.querySelector('.modal[style*="display: block"]');
+  if (modal && !modal.id) modal.remove();
   filtrarDatos(); renderizarTabla(); actualizarEstadisticas();
   mostrarToast(`✅ ${seleccionados.size} actualizados`, 3000);
   programarAutoguardado();
 }
 
-// ===== LIMPIADOR DE CARACTERES ROTOS =====
+// ===== LIMPIADOR DE CARACTERES ROTOS (mejorado: limpia VALORES y CABECERAS) =====
 function limpiarTextosRaros() {
   if (!datosOriginales.length) { alertSeguro('Carga un Excel primero'); return; }
   const haySeleccion = seleccionados.size > 0;
@@ -174,30 +281,61 @@ function limpiarTextosRaros() {
     mostrarToast('⏳ Limpiando textos...', 5000);
     setTimeout(() => {
       guardarParaDeshacer('limpiar textos');
-      const reemplazos = {
-        'Ã¡': 'á', 'Ã©': 'é', 'Ã': 'í', 'Ã³': 'ó', 'Ãº': 'ú', 'Ã±': 'ñ', 'Ã': 'Á', 'Ã‰': 'É', 'Ã': 'Í', 'Ã“': 'Ó', 'Ãš': 'Ú', 'Ã‘': 'Ñ',
-        'â€™': "'", 'â€~': "'", 'â€œ': '"', 'â€': '"', 'â€“': '–', 'â€”': '—', 'â€¦': '...', 'Â ': ' ', 'Â': '', 'Âº': 'º', 'Âª': 'ª',
-        'Ã¼': 'ü', 'Ãœ': 'Ü', 'Ã§': 'ç', 'Ã‡': 'Ç', 'Ã¢â‚¬â„¢': "'", 'Ã¢â‚¬Å“': '"'
-      };
-      const regex = new RegExp(Object.keys(reemplazos).join('|'), 'g');
-      const limpiarString = (str) => typeof str === 'string' ? str.replace(regex, match => reemplazos[match] || match) : str;
-      
-      let modificados = 0;
-      const indices = haySeleccion ? Array.from(seleccionados).map(i => datosOriginales.indexOf(datosFiltrados[i])) : datosOriginales.keys();
-      
+
+      // PASO 1: Limpiar NOMBRES de columnas con mojibake (renombrar keys)
+      let columnasRenombradas = 0;
+      const nuevosColumnas = ['_hoja_origen'];
+      columnas.forEach(col => {
+        if (col === '_hoja_origen') return;
+        const nuevo = fixMojibake(col);
+        if (nuevo !== col) {
+          columnasRenombradas++;
+          datosOriginales.forEach(row => {
+            if (col in row) { row[nuevo] = row[col]; delete row[col]; }
+          });
+          nuevosColumnas.push(nuevo);
+          if (columnaNombre === col) columnaNombre = nuevo;
+        } else {
+          nuevosColumnas.push(col);
+        }
+      });
+      columnas = nuevosColumnas;
+
+      // PASO 2: Limpiar VALORES de celdas
+      let celdasModificadas = 0;
+      let filasModificadas = 0;
+      const indices = haySeleccion ? Array.from(seleccionados).map(i => datosOriginales.indexOf(datosFiltrados[i])) : Array.from(datosOriginales.keys());
+
       for (const oi of indices) {
         if (oi === -1) continue;
         let filaMod = false;
         for (const col of columnas) {
           if (col === '_hoja_origen') continue;
           const orig = datosOriginales[oi][col];
-          const limpio = limpiarString(orig);
-          if (limpio !== orig) { datosOriginales[oi][col] = limpio; filaMod = true; }
+          if (typeof orig !== 'string') continue;
+          const limpio = fixMojibake(orig);
+          if (limpio !== orig) { datosOriginales[oi][col] = limpio; filaMod = true; celdasModificadas++; }
         }
-        if (filaMod) modificados++;
+        if (filaMod) filasModificadas++;
       }
+
+      // Reconstruir selector de columnaNombre si cambió
+      const sel = document.getElementById('columnaNombre');
+      const selActual = sel.value;
+      sel.innerHTML = '<option value="">Columna Nombre</option>';
+      columnas.forEach(c => {
+        if (c === '_hoja_origen') return;
+        const o = document.createElement('option'); o.value = c; o.textContent = c; sel.appendChild(o);
+      });
+      sel.value = columnaNombre || selActual;
+
       filtrarDatos(); renderizarTabla(); actualizarEstadisticas(); programarAutoguardado();
-      mostrarToast(modificados > 0 ? `✅ ${modificados} limpiados` : `✨ Nada que limpiar`, 3000);
+      const total = columnasRenombradas + celdasModificadas;
+      if (total > 0) {
+        mostrarToast(`✅ ${celdasModificadas} celdas + ${columnasRenombradas} columnas limpiadas (${filasModificadas} filas)`, 5000);
+      } else {
+        mostrarToast('✨ Nada que limpiar (no se detectaron caracteres rotos)', 4000);
+      }
     }, 100);
   });
 }
@@ -209,7 +347,7 @@ function eliminarSeleccionados() {
     const texto = prompt(`⚠️ Eliminar ${seleccionados.size} registros.\nEscribe "BORRAR" para confirmar:`);
     if (texto !== 'BORRAR') return;
   } else { if(!confirm(`¿Eliminar ${seleccionados.size}?`)) return; }
-  
+
   guardarParaDeshacer('eliminar');
   const idxs = new Set(); seleccionados.forEach(i => { const item=datosFiltrados[i]; const oi=datosOriginales.indexOf(item); if(oi!==-1) idxs.add(oi); });
   const sorted = Array.from(idxs).sort((a,b)=>b-a);
@@ -223,14 +361,18 @@ function eliminarSeleccionados() {
   programarAutoguardado();
 }
 
-// ===== EXPORTAR =====
+// ===== EXPORTAR (round-trip: preserva carpetas vacías) =====
 function exportarPorCarpetas() {
   if(!carpetas.size) { alertSeguro('Crea carpetas primero'); return; }
   const wb = XLSX.utils.book_new(); let hojas=0;
   for(const [id,c] of carpetas) {
     const regs = []; datosOriginales.forEach((r,i)=>{ if(asignaciones.get(i)===id) regs.push(r); });
-    if(!regs.length) continue;
-    const ws = crearHojaExcel(regs);
+    let ws;
+    if (regs.length) {
+      ws = crearHojaExcel(regs);
+    } else {
+      ws = XLSX.utils.aoa_to_sheet([['__carpeta_vacia__']]);
+    }
     let name = c.nombre.replace(/[\\\/\?\*\[\]:]/g,'_').substring(0,31);
     let final = name, sfx=1; while(wb.SheetNames.includes(final)) { const s=`_${sfx}`; final=name.substring(0,31-s.length)+s; sfx++; }
     XLSX.utils.book_append_sheet(wb, ws, final); hojas++;
@@ -273,7 +415,7 @@ document.addEventListener('keydown', function(e) {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
   if(e.ctrlKey && e.key==='f') { e.preventDefault(); document.getElementById('searchInput').focus(); }
   else if(e.ctrlKey && e.key==='z') { e.preventDefault(); deshacer(); }
-  else if(e.key==='Escape') { cerrarPanelFiltro(); cerrarAyuda(); cerrarEstadisticas(); cerrarMapa(); }
+  else if(e.key==='Escape') { cerrarPanelFiltro(); cerrarAyuda(); cerrarEstadisticas(); try{cerrarMapa();}catch(_){} }
   else if (e.key === 'a' || e.key === 'A') { e.preventDefault(); seleccionarTodos(); mostrarToast('☑️ Todos seleccionados', 1500); }
   else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); deseleccionarTodos(); mostrarToast('⬜ Selección vacía', 1500); }
   else if (e.key === 'd' || e.key === 'D') { e.preventDefault(); mostrarDuplicados(); }
@@ -281,6 +423,7 @@ document.addEventListener('keydown', function(e) {
     const index = parseInt(e.key) - 1;
     const carpetasArray = Array.from(carpetas.keys());
     if (carpetasArray[index]) { e.preventDefault(); asignarSeleccionadosA(carpetasArray[index]); }
+    else { mostrarToast(`⚠️ No existe la carpeta ${e.key}`, 1500); }
   }
 });
 
