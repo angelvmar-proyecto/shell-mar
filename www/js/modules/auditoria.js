@@ -1,6 +1,8 @@
 // ===== MÓDULO DE AUDITORÍA =====
 // Detecta problemas comunes en los datos cargados
 
+let indicesAuditoria = null;
+
 function auditarDatos() {
   if (!datosOriginales.length) { alertSeguro('Carga datos primero'); return; }
 
@@ -136,6 +138,12 @@ function auditarDatos() {
     }
   });
 
+  if (!hallazgos.length) {
+    alertSeguro('✅ Auditoría completa: no se encontraron problemas en los ' + datosOriginales.length + ' registros');
+    return;
+  }
+
+  indicesAuditoria = new Set(hallazgos.map(h => h.idx));
   mostrarReporteAuditoria(hallazgos);
 }
 
@@ -144,17 +152,20 @@ function mostrarReporteAuditoria(hallazgos) {
   const prev = document.getElementById(modalId);
   if (prev) prev.remove();
 
-  if (!hallazgos.length) {
-    alertSeguro('✅ Auditoría completa: no se encontraron problemas en los ' + datosOriginales.length + ' registros');
-    return;
-  }
-
   const conError = hallazgos.filter(h => h.flags.some(f => f.tipo === 'error'));
   const soloWarning = hallazgos.filter(h => !h.flags.some(f => f.tipo === 'error'));
 
   let html = `<p><strong>${hallazgos.length}</strong> hoteles con hallazgos de <strong>${datosOriginales.length}</strong> totales.</p>`;
   html += `<p style="font-size:0.9em;">🔴 <strong>${conError.length}</strong> con errores críticos · 🟡 <strong>${soloWarning.length}</strong> con advertencias</p>`;
-  html += `<div style="max-height:65vh; overflow-y:auto; margin-top:10px; padding-right:8px;">`;
+  
+  // Botón para cargar en la tabla principal
+  html += `<div style="margin: 10px 0; text-align: right;">
+    <button onclick="cargarAuditoriaEnTabla()" style="background:#28a745; color:white; padding:8px 16px; border:none; border-radius:4px; cursor:pointer; font-weight:bold; font-size:0.95em;">
+      📋 Ver estos ${hallazgos.length} registros en la tabla para modificarlos
+    </button>
+  </div>`;
+
+  html += `<div style="max-height:55vh; overflow-y:auto; margin-top:10px; padding-right:8px;">`;
 
   hallazgos.forEach((h) => {
     const tieneError = h.flags.some(f => f.tipo === 'error');
@@ -184,12 +195,70 @@ function mostrarReporteAuditoria(hallazgos) {
   document.body.appendChild(modal);
 }
 
+function cargarAuditoriaEnTabla() {
+  cerrarAuditoria();
+  if (!indicesAuditoria || !indicesAuditoria.size) return;
+
+  // Limpiar filtros existentes para que no interfieran
+  terminoBusqueda = '';
+  document.getElementById('searchInput').value = '';
+  filtrosColumna.clear();
+  carpetaActivaFiltro = null;
+  filtrosActivos = [];
+
+  // Aplicar filtro de auditoría
+  datosFiltrados = Array.from(indicesAuditoria).map(i => datosOriginales[i]).filter(Boolean);
+  
+  renderizarTabla();
+  actualizarEstadisticas();
+  renderizarCarpetas();
+  renderizarFiltrosActivos();
+
+  mostrarBannerAuditoria();
+}
+
+function mostrarBannerAuditoria() {
+  let banner = document.getElementById('bannerAuditoria');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'bannerAuditoria';
+    banner.className = 'info-banner';
+    banner.style.cssText = 'background:#fff3cd; border-left:4px solid #ffc107; padding:6px 12px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; font-size:0.9em; border-radius:4px;';
+    const bannerInfo = document.getElementById('bannerInfo');
+    if (bannerInfo && bannerInfo.parentNode) {
+      bannerInfo.parentNode.insertBefore(banner, bannerInfo.nextSibling);
+    } else {
+      document.querySelector('.container').prepend(banner);
+    }
+  }
+  banner.innerHTML = `<span>🔎 <strong>Modo Auditoría:</strong> mostrando ${datosFiltrados.length} hoteles con problemas. Modifícalos en la tabla y luego sal.</span>
+    <button onclick="salirModoAuditoria()" style="background:#dc3545; color:white; border:none; padding:4px 10px; border-radius:4px; cursor:pointer; font-size:0.9em; white-space:nowrap;">Salir</button>`;
+  banner.style.display = 'flex';
+}
+
+function salirModoAuditoria() {
+  indicesAuditoria = null;
+  const banner = document.getElementById('bannerAuditoria');
+  if (banner) banner.style.display = 'none';
+  filtrarDatos();
+  renderizarTabla();
+  actualizarEstadisticas();
+  renderizarCarpetas();
+  renderizarFiltrosActivos();
+}
+
 function cerrarAuditoria() {
   const m = document.getElementById('modalAuditoria');
   if (m) m.remove();
 }
 
 function irAHotel(idx) {
+  // Cierra el modal de auditoría y carga la tabla completa, luego busca el hotel
+  cerrarAuditoria();
+  if (indicesAuditoria) {
+    // Si estábamos en modo auditoría, salimos para poder buscar en toda la base
+    salirModoAuditoria();
+  }
   const row = datosOriginales[idx];
   if (!row) return;
   const nombre = String(row[columnaNombre] || '');
@@ -200,9 +269,10 @@ function irAHotel(idx) {
     renderizarTabla();
     actualizarEstadisticas();
   }
-  cerrarAuditoria();
 }
 
 window.auditarDatos = auditarDatos;
 window.cerrarAuditoria = cerrarAuditoria;
 window.irAHotel = irAHotel;
+window.cargarAuditoriaEnTabla = cargarAuditoriaEnTabla;
+window.salirModoAuditoria = salirModoAuditoria;
