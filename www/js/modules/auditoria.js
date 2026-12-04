@@ -53,7 +53,6 @@ function auditarDatos() {
     const est = colEst ? parseFloat(String(row[colEst]).replace(',', '.')) : null;
     const grupo = colGrupo ? String(row[colGrupo] || '').trim() : '';
 
-    // R1: Conflicto geográfico (zona vs dirección)
     if (zona && dir) {
       const zonaL = zona.toLowerCase();
       const dirL = dir.toLowerCase();
@@ -71,7 +70,6 @@ function auditarDatos() {
       }
     }
 
-    // R2: Abreviatura ambigua
     if (nombre && nombre.length < 30) {
       const match = nombre.toUpperCase().match(abrevAmbiguas);
       if (match && abreviaturasMap[match[0]]) {
@@ -79,14 +77,12 @@ function auditarDatos() {
       }
     }
 
-    // R3: Nombre inválido
     if (!nombre) {
       flags.push({ tipo: 'error', regla: 'Nombre', msg: 'Sin nombre' });
     } else if (nombre.length < 5) {
       flags.push({ tipo: 'warning', regla: 'Nombre', msg: `Nombre muy corto: "${nombre}"` });
     }
 
-    // R4: Coordenadas
     if (!lat || !lng) {
       flags.push({ tipo: 'warning', regla: 'Coordenadas', msg: 'Sin Lat/Lng' });
     } else {
@@ -99,7 +95,6 @@ function auditarDatos() {
       }
     }
 
-    // R5: Duplicado por coordenadas idénticas
     if (lat && lng && colLat && colLng) {
       const key = `${lat}|${lng}`;
       const grupoCoord = coordMap.get(key);
@@ -115,12 +110,10 @@ function auditarDatos() {
       }
     }
 
-    // R6: Estrellas
     if (est !== null && !isNaN(est) && (est === 0 || est > 5)) {
       flags.push({ tipo: 'error', regla: 'Estrellas', msg: `Valor inválido: ${est}` });
     }
 
-    // R7: Cadena faltante
     if (nombre && grupo) {
       const nombreL = nombre.toLowerCase();
       const grupoL = grupo.toLowerCase();
@@ -158,7 +151,6 @@ function mostrarReporteAuditoria(hallazgos) {
   let html = `<p><strong>${hallazgos.length}</strong> hoteles con hallazgos de <strong>${datosOriginales.length}</strong> totales.</p>`;
   html += `<p style="font-size:0.9em;">🔴 <strong>${conError.length}</strong> con errores críticos · 🟡 <strong>${soloWarning.length}</strong> con advertencias</p>`;
   
-  // Botón para cargar en la tabla principal
   html += `<div style="margin: 10px 0; text-align: right;">
     <button onclick="cargarAuditoriaEnTabla()" style="background:#28a745; color:white; padding:8px 16px; border:none; border-radius:4px; cursor:pointer; font-weight:bold; font-size:0.95em;">
       📋 Ver estos ${hallazgos.length} registros en la tabla para modificarlos
@@ -199,21 +191,19 @@ function cargarAuditoriaEnTabla() {
   cerrarAuditoria();
   if (!indicesAuditoria || !indicesAuditoria.size) return;
 
-  // Limpiar filtros existentes para que no interfieran
+  // Limpiar filtros existentes
   terminoBusqueda = '';
   document.getElementById('searchInput').value = '';
   filtrosColumna.clear();
   carpetaActivaFiltro = null;
   filtrosActivos = [];
 
-  // Aplicar filtro de auditoría
-  datosFiltrados = Array.from(indicesAuditoria).map(i => datosOriginales[i]).filter(Boolean);
-  
+  // Ya no forzamos datosFiltrados manualmente; filtrarDatos() aplicará el filtro de auditoría
+  filtrarDatos();
   renderizarTabla();
   actualizarEstadisticas();
   renderizarCarpetas();
   renderizarFiltrosActivos();
-
   mostrarBannerAuditoria();
 }
 
@@ -253,10 +243,8 @@ function cerrarAuditoria() {
 }
 
 function irAHotel(idx) {
-  // Cierra el modal de auditoría y carga la tabla completa, luego busca el hotel
   cerrarAuditoria();
   if (indicesAuditoria) {
-    // Si estábamos en modo auditoría, salimos para poder buscar en toda la base
     salirModoAuditoria();
   }
   const row = datosOriginales[idx];

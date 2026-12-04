@@ -117,6 +117,9 @@ document.getElementById('searchInput').addEventListener('input', function() { te
 function filtrarDatos() {
   try { paginaActual = 1; } catch(e) {}
   datosFiltrados = [...datosOriginales];
+  if (typeof indicesAuditoria !== "undefined" && indicesAuditoria && indicesAuditoria.size > 0) {
+    datosFiltrados = datosFiltrados.filter((_, i) => indicesAuditoria.has(i));
+  }
   if(carpetaActivaFiltro) {
     if(carpetaActivaFiltro==='__SIN_ASIGNAR__') datosFiltrados = datosFiltrados.filter((_,i)=>!asignaciones.has(i));
     else datosFiltrados = datosFiltrados.filter((_,i)=>asignaciones.get(i)===carpetaActivaFiltro);
