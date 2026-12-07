@@ -111,7 +111,7 @@ document.getElementById('fileInput').addEventListener('change', function(e) {
 });
 
 document.getElementById('columnaNombre').addEventListener('change', function() { columnaNombre=this.value; if(columnaNombre) renderizarTabla(); });
-document.getElementById('searchInput').addEventListener('input', function() { terminoBusqueda=this.value.trim(); filtrarDatos(); renderizarTabla(); actualizarEstadisticas(); });
+document.getElementById('searchInput').addEventListener('input', function() { terminoBusqueda=this.value.trim(); if (terminoBusqueda) { carpetaActivaFiltro = null; filtrosColumna.clear(); filtrosActivos = []; } filtrarDatos(); renderizarTabla(); actualizarEstadisticas(); renderizarCarpetas(); });
 
 // ===== FILTRADO PRINCIPAL =====
 function filtrarDatos() {
